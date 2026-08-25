@@ -214,6 +214,7 @@ def read_previous_apps():
             "package": item["p"], "name": item["n"], "summary": item.get("s"),
             "description": detail.get("description"), "categories": item.get("c", []),
             "antiFeatures": detail.get("antiFeatures", []), "sources": sources,
+            "screenshots": detail.get("screenshots") or [],
             "license": detail.get("license"), "website": detail.get("website"),
             "sourceCode": detail.get("sourceCode") or repository_url(host, repo_path),
             "issueTracker": detail.get("issueTracker"), "donate": detail.get("donate"),
@@ -244,7 +245,7 @@ def public_list_record(app):
 
 def public_detail_record(app):
     repo = app.get("repo") or {}
-    return {
+    record = {
         "description": plain_description(app.get("description")), "latestVersion": app.get("latestVersion"),
         "latestVersionCode": app.get("latestVersionCode"), "license": app.get("license") or repo.get("license"),
         "website": app.get("website"), "sourceCode": repo.get("url") or app.get("sourceCode"),
@@ -253,6 +254,30 @@ def public_detail_record(app):
         "updatedAt": app.get("updatedAt"),
         "repo": {key: repo.get(key) for key in ("forks", "openIssues", "latestReleaseTag", "updatedAt", "pushedAt", "license") if repo.get(key) is not None},
     }
+    if app.get("screenshots"):
+        record["screenshots"] = app["screenshots"]
+    return record
+
+
+SEARCH_SNIPPET_CHARS = 600
+
+
+def search_snippet(description):
+    text = re.sub(r"\s+", " ", plain_description(description) or "").strip()
+    if not text:
+        return None
+    if len(text) <= SEARCH_SNIPPET_CHARS:
+        return text
+    cut = text[:SEARCH_SNIPPET_CHARS]
+    space = cut.rfind(" ")
+    if space >= SEARCH_SNIPPET_CHARS * 3 // 4:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def write_search_index(apps):
+    entries = [[app["package"], snippet] for app in apps if (snippet := search_snippet(app.get("description")))]
+    write_json(ROOT / "data/search-index.json", entries, compact=True)
 
 
 def write_public_data(apps):
@@ -267,6 +292,7 @@ def write_public_data(apps):
         if path not in expected:
             path.unlink()
     write_json(ROOT / "data/apps.json", [public_list_record(app) for app in apps], compact=True)
+    write_search_index(apps)
 
 
 def update_history(apps):

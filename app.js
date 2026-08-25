@@ -3,7 +3,7 @@
 const PAGE_SIZE=50;
 const DEFAULT_SORT="popular";
 const SORTS=["popular","downloads","stars","trending","fresh","gems","updated","added"];
-const state={apps:[],filtered:[],visible:PAGE_SIZE,sort:DEFAULT_SORT,q:"",categories:new Set(),catalogs:new Set(),hosts:new Set(),updated:"",minStars:"",minDownloads:"",activeOnly:false,multiCatalog:false,app:"",sourceNames:new Map(),details:new Map(),hasTrendData:false};
+const state={apps:[],filtered:[],visible:PAGE_SIZE,sort:DEFAULT_SORT,q:"",categories:new Set(),catalogs:new Set(),hosts:new Set(),updated:"",minStars:"",minDownloads:"",activeOnly:false,multiCatalog:false,app:"",sourceNames:new Map(),details:new Map(),hasTrendData:false,hits:null,byPackage:new Map(),searchIndexStarted:false};
 let detailHistoryPushed=false;
 const $=id=>document.getElementById(id);
 const numberFormat=new Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:1});
@@ -19,10 +19,23 @@ function safePackage(packageId){return packageId.replace(/[^A-Za-z0-9._-]/g,"_")
 
 function normalize(raw){
   const app={package:raw.p,name:raw.n,summary:raw.s||"",icon:raw.i,categories:raw.c||[],sources:raw.src||[],repoPath:raw.r,host:raw.h,stars:raw.st??null,stars30d:raw.t30??null,trendPeriodDays:raw.tp??null,downloads:raw.dl??null,popular:raw.po??null,updatedAt:raw.u,addedAt:raw.a,eligible:raw.e!==false};
-  app._search=[app.name,app.package,app.summary,app.repoPath,app.categories.join(" ")].filter(Boolean).join(" ").toLowerCase();
+  SearchEngine.prepare(app);
   app._updatedTime=app.updatedAt?Date.parse(app.updatedAt):null;
   app._addedTime=app.addedAt?Date.parse(app.addedAt):null;
   return app;
+}
+
+function loadSearchIndex(){
+  if(state.searchIndexStarted)return;
+  state.searchIndexStarted=true;
+  fetch("data/search-index.json").then(response=>{if(!response.ok)throw new Error(`Search index request failed (${response.status})`);return response.json()}).then(index=>{
+    for(const [packageId,text] of index){const app=state.byPackage.get(packageId);if(app)SearchEngine.setDescription(app,text)}
+    if(state.q)apply();
+  }).catch(()=>{});
+}
+function prewarmSearch(){
+  try{SearchEngine.collect(state.apps,SearchEngine.parse("zzqq xkcd"))}catch(error){}
+  setTimeout(loadSearchIndex,400);
 }
 
 function icon(app,size=48){
@@ -79,12 +92,11 @@ function rankingEligible(app){
 }
 
 function matches(app,ignore=""){
-  const query=state.q.trim().toLowerCase();
   const updatedAfter={"30d":30,"3m":90,"6m":183,"1y":365}[state.updated];
   const cutoff=updatedAfter?Date.now()-updatedAfter*86400000:null;
   const activeCutoff=Date.now()-365*86400000;
   return rankingEligible(app)
-    &&(!query||app._search.includes(query))
+    &&(!state.q||state.hits.has(app))
     &&(ignore==="categories"||!state.categories.size||app.categories.some(value=>state.categories.has(value)))
     &&(ignore==="catalogs"||!state.catalogs.size||app.sources.some(value=>state.catalogs.has(value)))
     &&(!cutoff||(app._updatedTime!==null&&app._updatedTime>=cutoff))
@@ -95,7 +107,11 @@ function matches(app,ignore=""){
     &&(!state.multiCatalog||app.sources.length>=2);
 }
 function apply(){
-  state.filtered=state.apps.filter(app=>matches(app)).sort(compare);
+  const query=state.q.trim();
+  state.hits=query?SearchEngine.collect(state.apps,SearchEngine.parse(query)):null;
+  state.filtered=state.apps.filter(app=>matches(app));
+  if(state.hits)state.filtered.sort((a,b)=>state.hits.get(b)-state.hits.get(a)||compare(a,b));
+  else state.filtered.sort(compare);
   state.visible=Math.min(PAGE_SIZE,state.filtered.length);
   renderFacets();
   renderChips();
@@ -134,7 +150,7 @@ function updateResultChrome(){
   $("load-more").hidden=state.visible>=state.filtered.length;
   document.querySelectorAll("[data-sort]").forEach(button=>{const active=button.dataset.sort===state.sort;button.classList.toggle("active",active);button.setAttribute("aria-pressed",active)});
   $("sort-select").value=state.sort;
-  $("sort-description").textContent=sortCopy[state.sort];
+  $("sort-description").textContent=state.q?`Ranked by search relevance; ties follow “${sortLabels[state.sort]}”.`:sortCopy[state.sort];
   $("date-heading").textContent=state.sort==="added"?"Added":"Updated";
   $("context-heading").textContent=state.categories.size===1?`${sortLabels[state.sort]} in ${[...state.categories][0]}`:"";
   const filtering=Boolean(state.categories.size||state.catalogs.size||state.updated||state.minStars||state.minDownloads||state.hosts.size||state.activeOnly||state.multiCatalog);
@@ -201,18 +217,21 @@ function rankContext(app){
   const reason={popular:popularReason(app),downloads:`${compact(app.downloads)} measured F-Droid downloads.`,stars:`${compact(app.stars)} ${{github:"GitHub",gitlab:"GitLab",codeberg:"Codeberg"}[app.host]||"repository"} stars.`,trending:app.stars30d==null?"Ranked by total stars while trend history is collected.":`${signedCompact(app.stars30d)} stars over the last ${app.trendPeriodDays||30} days.`,fresh:"Popular and updated recently.",gems:"Strong F-Droid usage without a massive repository audience.",updated:`Updated ${relative(app.updatedAt)}.`,added:`Added ${relative(app.addedAt)}.`}[state.sort];
   return`<div class="rank-context"><strong>#${rank} ${escapeHtml(label)}</strong><span>${escapeHtml(reason)}</span></div>`;
 }
-function detailBase(app){return`<article class="detail"><div class="detail-head">${icon(app,68)}<div><h2 id="detail-title">${escapeHtml(app.name)}</h2><p class="summary">${escapeHtml(app.summary)}</p></div></div>${rankContext(app)}${detailMetrics(app)}<div class="detail-actions"><button id="copy-app-link" type="button">Copy link</button><span id="app-copy-status" class="copy-status" role="status"></span></div><div id="extended-detail" class="detail-description" aria-live="polite">Loading app details…</div></article>`}
+function detailLinks(app,detail){return[link("Source code",detail.sourceCode||repoUrl(app)),link("Website",detail.website),link("Issue tracker",detail.issueTracker),link("Donate",detail.donate),(detail.sources||[]).map(source=>link(state.sourceNames.get(source.id)||source.name||source.id,source.url))].flat().filter(Boolean).join("")}
+function detailBase(app){return`<article class="detail"><div class="detail-head">${icon(app,68)}<div><h2 id="detail-title">${escapeHtml(app.name)}</h2><p class="summary">${escapeHtml(app.summary)}</p></div></div>${rankContext(app)}<div id="detail-links" class="links"></div>${detailMetrics(app)}<div class="detail-actions"><button id="copy-app-link" type="button">Copy link</button><span id="app-copy-status" class="copy-status" role="status"></span></div><div id="extended-detail" class="detail-description" aria-live="polite">Loading app details…</div></article>`}
 function extendedDetail(app,detail){
   const repo=detail.repo||{};
   const catalog=(detail.sources||[]).find(source=>source.url);
   const primaryUrl=catalog?.url||detail.sourceCode||repoUrl(app)||detail.website;
   const authority={official_ecosystem:"stable ecosystem catalog",official_project:"official project repo",curated_third_party:"curated catalog",discovery_only:"discovery source"};
   const provenance=(detail.sources||[]).map(source=>`${state.sourceNames.get(source.id)||source.name||source.id} — ${source.channel==="stable"?(authority[source.authority]||"stable source"):source.channel}`).join("; ");
-  return`${primaryUrl?`<div class="primary-action">${link(catalog?`View on ${state.sourceNames.get(catalog.id)||catalog.name||catalog.id}`:"View source code",primaryUrl,true)}</div>`:""}<div class="detail-description">${escapeHtml(detail.description||"No detailed description is available.")}</div><h3 class="detail-section-title">Project details</h3><dl class="facts">${fact("Categories",app.categories.join(", "))}${fact("Sources",provenance)}${fact("License",detail.license)}${fact("Version",detail.latestVersion)}${fact("Repository activity",(repo.pushedAt||repo.updatedAt||app.updatedAt||"").slice(0,10))}${fact("Latest release",repo.latestReleaseTag)}${fact("Forks",repo.forks?.toLocaleString())}${fact("Open issues",repo.openIssues?.toLocaleString())}${fact("Anti-features",(detail.antiFeatures||[]).join(", "))}${fact("Package",app.package)}</dl><div class="links">${link("Source code",detail.sourceCode||repoUrl(app))}${link("Website",detail.website)}${link("Issue tracker",detail.issueTracker)}${link("Donate",detail.donate)}${(detail.sources||[]).map(source=>link(state.sourceNames.get(source.id)||source.name||source.id,source.url)).join("")}</div>`;
+  const screenshots=(detail.screenshots||[]).slice(0,10);
+  const gallery=screenshots.length?`<h3 class="detail-section-title">Screenshots</h3><div class="screenshot-strip">${screenshots.map(url=>`<img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async">`).join("")}</div>`:"";
+  return`${primaryUrl?`<div class="primary-action">${link(catalog?`View on ${state.sourceNames.get(catalog.id)||catalog.name||catalog.id}`:"View source code",primaryUrl,true)}</div>`:""}<div class="detail-description">${escapeHtml(detail.description||"No detailed description is available.")}</div>${gallery}<h3 class="detail-section-title">Project details</h3><dl class="facts">${fact("Categories",app.categories.join(", "))}${fact("Sources",provenance)}${fact("License",detail.license)}${fact("Version",detail.latestVersion)}${fact("Repository activity",(repo.pushedAt||repo.updatedAt||app.updatedAt||"").slice(0,10))}${fact("Latest release",repo.latestReleaseTag)}${fact("Forks",repo.forks?.toLocaleString())}${fact("Open issues",repo.openIssues?.toLocaleString())}${fact("Anti-features",(detail.antiFeatures||[]).join(", "))}${fact("Package",app.package)}</dl>`;
 }
 
 async function showDetails(packageId,updateHistory=true){
-  const app=state.apps.find(item=>item.package===packageId);
+  const app=state.byPackage.get(packageId);
   if(!app){state.app="";writeUrl();return}
   state.app=packageId;
   if(updateHistory){history.pushState(null,"",pageUrl());detailHistoryPushed=true}
@@ -223,7 +242,7 @@ async function showDetails(packageId,updateHistory=true){
   if(!request){request=fetch(`data/details/${encodeURIComponent(safePackage(packageId))}.json`).then(response=>{if(!response.ok)throw new Error(`Details request failed (${response.status})`);return response.json()});state.details.set(packageId,request)}
   try{
     const detail=await request;
-    if($("details").open&&$("detail-title")?.textContent===app.name)$("extended-detail").outerHTML=extendedDetail(app,detail);
+    if($("details").open&&$("detail-title")?.textContent===app.name){$("extended-detail").outerHTML=extendedDetail(app,detail);const links=$("detail-links");if(links)links.innerHTML=detailLinks(app,detail)}
   }catch(error){state.details.delete(packageId);if($("details").open&&$("detail-title")?.textContent===app.name)$("extended-detail").textContent="Extended details are currently unavailable."}
 }
 
@@ -235,17 +254,29 @@ async function init(){
     const meta=metaResponse.ok?await metaResponse.json():null;
     for(const source of meta?.sources||[])state.sourceNames.set(source.id,source.name);
     state.apps=(await appsResponse.json()).map(normalize);
+    state.byPackage=new Map(state.apps.map(app=>[app.package,app]));
     state.hasTrendData=state.apps.some(app=>app.stars30d!==null&&app.stars30d!==0);
     state.catalogValues=(meta?.sources||[...new Set(state.apps.flatMap(app=>app.sources))].map(id=>({id,name:id}))).sort((a,b)=>a.name.localeCompare(b.name));
     state.categoryValues=[...new Set(state.apps.flatMap(app=>app.categories))].sort().map(value=>({id:value,name:value}));
+    let searchTimer=0;
     const controls={q:"search",updated:"updated",minStars:"min-stars",minDownloads:"min-downloads"};
-    for(const [key,id] of Object.entries(controls)){const element=$(id);element.value=state[key];element.addEventListener(key==="q"?"input":"change",()=>{state[key]=element.value;apply()})}
+    for(const [key,id] of Object.entries(controls)){
+      const element=$(id);
+      element.value=state[key];
+      element.addEventListener(key==="q"?"input":"change",()=>{
+        state[key]=element.value;
+        if(key==="q"){clearTimeout(searchTimer);searchTimer=setTimeout(apply,120);loadSearchIndex()}
+        else apply();
+      });
+    }
     $("clear-search").hidden=!state.q;
+    $("search").addEventListener("focus",loadSearchIndex);
     const activeOnly=$("active-only");activeOnly.checked=state.activeOnly;activeOnly.addEventListener("change",()=>{state.activeOnly=activeOnly.checked;apply()});
     $("total-apps").textContent=`${(meta?.rankingEligibleApps??state.apps.filter(app=>app.eligible).length).toLocaleString()} apps`;
     if(meta)$("generated").textContent=`Updated ${new Date(meta.generatedAt).toLocaleDateString(undefined,{month:"short",day:"numeric"})}`;
     apply();
     if(state.app)showDetails(state.app,false);
+    setTimeout(prewarmSearch,600);
   }catch(error){$("results").innerHTML=`<div class="message"><strong>Rankings unavailable</strong><br>${escapeHtml(error.message)}. Please try again later.</div>`;$("count").textContent=""}
 }
 

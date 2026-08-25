@@ -18,6 +18,28 @@ def _icon_url(repo_url, metadata):
     return urljoin(repo_url.rstrip("/") + "/", str(icon).lstrip("/")) if icon else None
 
 
+def _screenshot_urls(repo_url, metadata):
+    screenshots = metadata.get("screenshots")
+    if not isinstance(screenshots, dict):
+        return []
+    base = repo_url.rstrip("/") + "/"
+    for device in ("phone", "sevenInch", "tenInch"):
+        entries = localized(screenshots.get(device))
+        if isinstance(entries, (str, dict)):
+            entries = [entries]
+        urls = []
+        for entry in entries if isinstance(entries, list) else []:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            url = _safe_url(urljoin(base, str(name).lstrip("/"))) if name else None
+            if url and url not in urls:
+                urls.append(url)
+            if len(urls) >= 10:
+                break
+        if urls:
+            return urls
+    return []
+
+
 def _safe_url(value):
     if not isinstance(value, str) or not value:
         return value
@@ -65,6 +87,7 @@ def read_repository(config):
             "issueTracker": _safe_url(metadata.get("issueTracker")),
             "donate": _safe_url(donate),
             "iconCandidates": [_icon_url(config["url"], metadata)] if _icon_url(config["url"], metadata) else [],
+            "screenshots": _screenshot_urls(config["url"], metadata),
             "latestVersion": manifest.get("versionName"),
             "latestVersionCode": manifest.get("versionCode"),
             "updatedAt": iso_date(metadata.get("lastUpdated") or version.get("added")),
@@ -102,6 +125,9 @@ def merge_catalogs(catalog_apps):
             for icon in app["iconCandidates"]:
                 if icon not in target.setdefault("iconCandidates", []):
                     target["iconCandidates"].append(icon)
+            for url in app.get("screenshots", []):
+                if url not in target.setdefault("screenshots", []):
+                    target["screenshots"].append(url)
             if not any(source["id"] == app["catalog"]["id"] for source in target["sources"]):
                 target["sources"].append(app["catalog"])
             target["rankingEligible"] = any(source.get("rankingEligible", True) for source in target["sources"])

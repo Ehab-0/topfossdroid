@@ -47,7 +47,7 @@
       <label class="search">
         <span class="sr-only">Search apps</span>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m21 21-4.35-4.35m2.35-5.65a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z"/></svg>
-        <input id="search" type="search" placeholder="Search apps, packages or repositories…" autocomplete="off">
+        <input id="search" type="search" placeholder="Search names, descriptions, packages…" autocomplete="off">
         <button id="clear-search" class="clear-search" type="button" aria-label="Clear search" hidden>×</button>
       </label>
 
@@ -96,6 +96,7 @@
 
   <dialog id="details" aria-labelledby="detail-title"><button class="close" aria-label="Close app details">×</button><div id="detail-content"></div></dialog>
   <footer class="shell"><details class="about-rankings"><summary>About rankings and data</summary><div><p><strong>Popular</strong> combines repository stars, measured F-Droid downloads, and recent activity.</p><p><strong>Most Downloaded</strong> uses available F-Droid download metrics. These are not total Android installs.</p><p><strong>Most Starred</strong> uses public GitHub, GitLab, and Codeberg repository stars.</p><p><strong>Trending</strong> uses stars gained over the last 30 days when sufficient history exists.</p><p><strong>Fresh &amp; Popular</strong> shows Popular apps updated within 180 days with at least 500 stars or 10,000 measured downloads.</p><p><strong>Hidden Gems</strong> shows apps updated within one year, below 5,000 stars, and with at least 25,000 measured downloads.</p><p>Discovery comes from F-Droid-compatible catalogs and official project repositories. Archive and nightly-only apps are excluded from current rankings. Forge metadata and F-Droid download metrics enrich the catalog; source trust is not a ranking signal.</p><p>Stars measure repository popularity, not app quality.</p></div></details></footer>
+  <script src="search.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
