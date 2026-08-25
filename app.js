@@ -3,6 +3,21 @@
 const PAGE_SIZE=50;
 const DEFAULT_SORT="popular";
 const SORTS=["popular","downloads","stars","trending","fresh","gems","updated","added"];
+const HAS_ENGINE=typeof SearchEngine!=="undefined";
+const Engine=HAS_ENGINE?SearchEngine:(()=>{
+  const fold=text=>String(text??"").toLowerCase();
+  return{
+    prepare(app){app._hay=[app.name,app.package,app.summary,app.repoPath,(app.categories||[]).join(" ")].filter(Boolean).map(fold).join(" ");return app},
+    setDescription(){},
+    parse(query){const raw=String(query??"").trim().toLowerCase();return{raw,terms:raw?[raw]:[],phrases:[],ctx:null}},
+    collect(apps,parsed){
+      const hits=new Map();
+      if(!parsed.raw)return hits;
+      for(const app of apps){if(!app.eligible)continue;if(app._hay.includes(parsed.raw))hits.set(app,parsed.raw.length)}
+      return hits;
+    },
+  };
+})();
 const state={apps:[],filtered:[],visible:PAGE_SIZE,sort:DEFAULT_SORT,q:"",categories:new Set(),catalogs:new Set(),hosts:new Set(),updated:"",minStars:"",minDownloads:"",activeOnly:false,multiCatalog:false,app:"",sourceNames:new Map(),details:new Map(),hasTrendData:false,hits:null,byPackage:new Map(),searchIndexStarted:false};
 let detailHistoryPushed=false;
 const $=id=>document.getElementById(id);
@@ -19,7 +34,7 @@ function safePackage(packageId){return packageId.replace(/[^A-Za-z0-9._-]/g,"_")
 
 function normalize(raw){
   const app={package:raw.p,name:raw.n,summary:raw.s||"",icon:raw.i,categories:raw.c||[],sources:raw.src||[],repoPath:raw.r,host:raw.h,stars:raw.st??null,stars30d:raw.t30??null,trendPeriodDays:raw.tp??null,downloads:raw.dl??null,popular:raw.po??null,updatedAt:raw.u,addedAt:raw.a,eligible:raw.e!==false};
-  SearchEngine.prepare(app);
+  Engine.prepare(app);
   app._updatedTime=app.updatedAt?Date.parse(app.updatedAt):null;
   app._addedTime=app.addedAt?Date.parse(app.addedAt):null;
   return app;
@@ -28,13 +43,14 @@ function normalize(raw){
 function loadSearchIndex(){
   if(state.searchIndexStarted)return;
   state.searchIndexStarted=true;
+  if(!HAS_ENGINE)return;
   fetch("data/search-index.json").then(response=>{if(!response.ok)throw new Error(`Search index request failed (${response.status})`);return response.json()}).then(index=>{
-    for(const [packageId,text] of index){const app=state.byPackage.get(packageId);if(app)SearchEngine.setDescription(app,text)}
+    for(const [packageId,text] of index){const app=state.byPackage.get(packageId);if(app)Engine.setDescription(app,text)}
     if(state.q)apply();
   }).catch(()=>{});
 }
 function prewarmSearch(){
-  try{SearchEngine.collect(state.apps,SearchEngine.parse("zzqq xkcd"))}catch(error){}
+  try{Engine.collect(state.apps,Engine.parse("zzqq xkcd"))}catch(error){}
   setTimeout(loadSearchIndex,400);
 }
 
@@ -108,7 +124,7 @@ function matches(app,ignore=""){
 }
 function apply(){
   const query=state.q.trim();
-  state.hits=query?SearchEngine.collect(state.apps,SearchEngine.parse(query)):null;
+  state.hits=query?Engine.collect(state.apps,Engine.parse(query)):null;
   state.filtered=state.apps.filter(app=>matches(app));
   if(state.hits)state.filtered.sort((a,b)=>state.hits.get(b)-state.hits.get(a)||compare(a,b));
   else state.filtered.sort(compare);

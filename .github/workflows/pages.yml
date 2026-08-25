@@ -51,7 +51,7 @@ jobs:
       - name: Prepare site
         run: |
           mkdir _site
-          cp index.html styles.css accessibility.css app.js favicon.svg robots.txt sitemap.xml social-preview.png _site/
+          cp index.html styles.css accessibility.css search.js app.js favicon.svg robots.txt sitemap.xml social-preview.png _site/
           cp -R data icons _site/
           touch _site/.nojekyll
 
