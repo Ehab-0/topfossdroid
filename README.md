@@ -8,6 +8,7 @@ Top Fossdroid brings app information from broad F-Droid catalogs and verified of
 
 You can use it to:
 
+* **[Annapurna](https://github.com/ShashankS1011/Annapurna)** - Offline-first, zero-tracker native Android family cookbook, 7-day meal planner, and hands-free kitchen assistant.
 - Find free and open-source Android apps by name, category, or package ID.
 - Browse broad catalogs and official upstream repositories without duplicate package listings.
 - See whether a project is active and when it was last updated.
